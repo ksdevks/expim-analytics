@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EXPIM Analytics — Управленческая аналитика e-commerce</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">EX</div>
+        <div>
+          <h1>EXPIM Analytics</h1>
+          <div class="brand-sub">Управленческая аналитика маркетплейсов · FIFO-учёт · Ozon &amp; Wildberries</div>
+        </div>
+      </div>
+      <div class="actions-bar">
+        <button type="button" class="btn btn-primary" id="btn-open-receipt">+ Поступление</button>
+        <button type="button" class="btn btn-success" id="btn-open-sale">+ Продажа</button>
+        <button type="button" class="btn" id="btn-reset-demo" title="Восстановить контрольный набор данных из ТЗ">Сбросить демо-данные</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Period Filter Bar -->
+    <section class="filter-bar" aria-label="Фильтр периода">
+      <form class="filter-controls" id="filter-form">
+        <label class="date-field">
+          <span>С</span>
+          <input type="date" id="filter-from" name="date_from" value="{{ report.filters.date_from.isoformat() if report.filters.date_from else '' }}">
+        </label>
+        <label class="date-field">
+          <span>По</span>
+          <input type="date" id="filter-to" name="date_to" value="{{ report.filters.date_to.isoformat() if report.filters.date_to else '' }}">
+        </label>
+        <button type="submit" class="btn btn-sm btn-primary">Применить</button>
+        <div class="preset-group" id="preset-buttons">
+          <button type="button" class="btn-chip active" data-from="" data-to="">Весь период</button>
+          <button type="button" class="btn-chip" data-from="2026-12-01" data-to="2026-12-05">01.12–05.12</button>
+          <button type="button" class="btn-chip" data-from="2026-12-06" data-to="2026-12-07">06.12–07.12</button>
+        </div>
+      </form>
+      <div class="period-meta" id="period-meta">
+        <span class="pill pill-neutral" id="as-of-badge">Остатки: на текущую дату (весь горизонт)</span>
+        <span class="pill pill-primary" id="ops-count-badge">Продаж: {{ report.summary.sales_count }} · Поступлений: {{ report.summary.receipts_count }}</span>
+      </div>
+    </section>
+
+    <!-- Row 1: Executive KPI Cards -->
+    <section class="kpi-grid" id="kpi-grid" aria-label="Ключевые финансовые показатели">
+      <button type="button" class="kpi-card kpi-hero {% if report.summary.profit_kopeks < 0 %}negative{% endif %}" data-kpi="profit">
+        <div class="kpi-header">
+          <span class="kpi-label">Чистая прибыль</span>
+          <span class="pill {% if report.summary.profit_kopeks >= 0 %}pill-success{% else %}pill-danger{% endif %}" id="kpi-margin-badge">Маржа {{ report.summary.margin_fmt }}</span>
+        </div>
+        <div class="kpi-value {% if report.summary.profit_kopeks >= 0 %}positive{% else %}negative{% endif %}" id="kpi-profit">{{ report.summary.profit_fmt }}</div>
+        <div class="kpi-sub" id="kpi-profit-sub">Выручка − FIFO − Расходы</div>
+        <div class="kpi-hint">Нажмите для расшифровки →</div>
+      </button>
+
+      <button type="button" class="kpi-card" data-kpi="revenue">
+        <div class="kpi-header">
+          <span class="kpi-label">Выручка</span>
+          <span class="pill pill-neutral" id="kpi-sales-count">{{ report.summary.sales_count }} продаж</span>
+        </div>
+        <div class="kpi-value" id="kpi-revenue">{{ report.summary.revenue_fmt }}</div>
+        <div class="kpi-sub">Реализация на Ozon и WB</div>
+        <div class="kpi-hint">Из каких продаж сложена →</div>
+      </button>
+
+      <button type="button" class="kpi-card" data-kpi="cogs">
+        <div class="kpi-header">
+          <span class="kpi-label">Себестоимость (FIFO)</span>
+          <span class="pill pill-neutral">По партиям</span>
+        </div>
+        <div class="kpi-value" id="kpi-cogs">{{ report.summary.cogs_fmt }}</div>
+        <div class="kpi-sub">Хронологическое списание</div>
+        <div class="kpi-hint">Распределение по партиям →</div>
+      </button>
+
+      <button type="button" class="kpi-card" data-kpi="expenses">
+        <div class="kpi-header">
+          <span class="kpi-label">Расходы площадок</span>
+          <span class="pill pill-warning" id="kpi-exp-share">Комиссии · Лог. · Рек.</span>
+        </div>
+        <div class="kpi-value" id="kpi-expenses">{{ report.summary.expenses_fmt }}</div>
+        <div class="kpi-sub" id="kpi-expenses-sub">Ком. {{ report.summary.commission_fmt }} · Лог. {{ report.summary.logistics_fmt }} · Рек. {{ report.summary.ads_fmt }}</div>
+        <div class="kpi-hint">Где самые высокие расходы →</div>
+      </button>
+
+      <button type="button" class="kpi-card" data-kpi="inventory">
+        <div class="kpi-header">
+          <span class="kpi-label">Стоимость остатков</span>
+          <span class="pill pill-primary" id="kpi-inv-units">{{ report.summary.inventory_units }} шт.</span>
+        </div>
+        <div class="kpi-value" id="kpi-inventory">{{ report.summary.inventory_value_fmt }}</div>
+        <div class="kpi-sub" id="kpi-inventory-sub">Деньги в товаре по FIFO</div>
+        <div class="kpi-hint">Состав по партиям →</div>
+      </button>
+    </section>
+
+    <!-- Interactive KPI Drill-down Panel -->
+    <section class="drilldown-panel hidden" id="drilldown-panel" aria-live="polite">
+      <div class="drilldown-top">
+        <div>
+          <h2 class="drilldown-title" id="drilldown-title">Детализация показателя</h2>
+          <div class="drilldown-formula" id="drilldown-formula"></div>
+        </div>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-close-drilldown">Скрыть ✕</button>
+      </div>
+      <div class="table-wrap" id="drilldown-content"></div>
+    </section>
+
+    <!-- Row 2: Product Profitability + Marketplace Performance -->
+    <div class="grid-2">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Прибыльность и остатки по товарам</h2>
+            <div class="card-subtitle">Какие товары приносят прибыль и сколько денег вложено в остатки</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Товар / Внешние SKU</th>
+                <th class="num">Продано</th>
+                <th class="num">Выручка</th>
+                <th class="num">FIFO</th>
+                <th class="num">Расходы</th>
+                <th class="num">Прибыль</th>
+                <th class="num">Маржа</th>
+                <th class="num">Остаток</th>
+              </tr>
+            </thead>
+            <tbody id="products-tbody">
+              {% for p in report.by_product %}
+              <tr>
+                <td>
+                  <strong>{{ p.name }}</strong>
+                  <div class="muted">{{ p.sku }}{% if p.external_skus %} · {% for code, ext in p.external_skus.items() %}{{ code|upper }}: {{ ext }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</div>
+                </td>
+                <td class="num">{{ p.units_sold }} шт.</td>
+                <td class="num">{{ p.revenue_fmt }}</td>
+                <td class="num">{{ p.cogs_fmt }}</td>
+                <td class="num">{{ p.expenses_fmt }}</td>
+                <td class="num {% if p.profit_kopeks >= 0 %}profit-pos{% else %}profit-neg{% endif %}">{{ p.profit_fmt }}</td>
+                <td class="num">{{ p.margin_fmt }}</td>
+                <td class="num">
+                  <strong>{{ p.remaining_value_fmt }}</strong>
+                  <div class="muted">{{ p.remaining_qty }} шт.</div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Эффективность маркетплейсов</h2>
+            <div class="card-subtitle">Сравнение прибыли, маржинальности и нагрузки расходов</div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="mp-cards" id="marketplaces-grid">
+            {% for m in report.by_marketplace %}
+            <div class="mp-card">
+              <div class="mp-card-head">
+                <span class="pill {% if m.code == 'ozon' %}pill-ozon{% else %}pill-wb{% endif %}">{{ m.name }}</span>
+                <span class="pill pill-neutral">Маржа {{ m.margin_fmt }}</span>
+              </div>
+              <div class="mp-profit {% if m.profit_kopeks >= 0 %}profit-pos{% else %}profit-neg{% endif %}">{{ m.profit_fmt }}</div>
+              <div class="mp-metrics">
+                <div>Выручка: <strong>{{ m.revenue_fmt }}</strong></div>
+                <div>FIFO: <strong>{{ m.cogs_fmt }}</strong></div>
+                <div>Расходы: <strong>{{ m.expenses_fmt }}</strong></div>
+                <div>Продаж: <strong>{{ m.sales_count }} ({{ m.units_sold }} шт.)</strong></div>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Row 3: Expense Structure ("Где наиболее высокие расходы") -->
+    <section class="card" id="expenses-section">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Структура и очаги расходов</h2>
+          <div class="card-subtitle">Ответ на вопрос собственника: «где наиболее высокие расходы?»</div>
+        </div>
+        <span class="pill pill-warning" id="expense-total-pill">Всего расходов: {{ report.expense_structure.total_expenses_fmt }}</span>
+      </div>
+      <div class="card-body">
+        <div class="stacked-bar" id="expense-stacked-bar"></div>
+        <div class="expense-legend" id="expense-legend"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Площадка</th>
+                <th>Товар</th>
+                <th class="num">Комиссия</th>
+                <th class="num">Логистика</th>
+                <th class="num">Реклама</th>
+                <th class="num">Итого расходы</th>
+                <th class="num">Доля от выручки</th>
+              </tr>
+            </thead>
+            <tbody id="expense-drivers-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Row 4: Operations & Audit Tabs -->
+    <section class="card">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="sales" role="tab">Продажи и FIFO-детализация (<span id="tab-sales-count">{{ report.sales|length }}</span>)</button>
+        <button type="button" class="tab-btn" data-tab="receipts" role="tab">Поступления и остатки по партиям (<span id="tab-receipts-count">{{ report.receipts|length }}</span>)</button>
+        <button type="button" class="tab-btn" data-tab="sql" role="tab">SQL-запросы отчётности ({{ sql_queries|length }})</button>
+      </div>
+
+      <div class="tab-panel" id="panel-sales">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Дата</th>
+                <th>Площадка</th>
+                <th>Товар</th>
+                <th class="num">Кол-во × Цена</th>
+                <th class="num">Выручка</th>
+                <th>Детализация FIFO (по партиям)</th>
+                <th class="num">Себестоимость</th>
+                <th class="num">Расходы</th>
+                <th class="num">Прибыль</th>
+              </tr>
+            </thead>
+            <tbody id="sales-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tab-panel hidden" id="panel-receipts">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Партия</th>
+                <th>Дата</th>
+                <th>Товар</th>
+                <th class="num">Поступило</th>
+                <th class="num">Цена закупки</th>
+                <th class="num">Списано</th>
+                <th class="num">Остаток</th>
+                <th class="num">Стоимость остатка</th>
+                <th>Статус</th>
+              </tr>
+            </thead>
+            <tbody id="receipts-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tab-panel hidden" id="panel-sql">
+        <div class="card-body">
+          <p class="muted" style="margin-top:0">
+            Ниже показаны реальные параметризованные SQL-запросы из файла <code>app/sql/reports.sql</code>, которые выполняются в SQLite при каждом построении отчёта.
+          </p>
+          <div id="sql-queries-container">
+            {% for name, query in sql_queries.items() %}
+            <div class="sql-block">
+              <div class="sql-block-head">
+                <span class="mono">{{ name }}</span>
+                <span>app/sql/reports.sql</span>
+              </div>
+              <pre><code>{{ query }}</code></pre>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: Add Receipt -->
+  <div class="modal-backdrop hidden" id="modal-receipt" role="dialog" aria-modal="true" aria-labelledby="modal-receipt-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-receipt-title">Новое поступление товара</h3>
+        <button type="button" class="btn btn-sm btn-ghost" data-close-modal="modal-receipt">✕</button>
+      </div>
+      <form id="form-receipt">
+        <div class="modal-body">
+          <div class="form-error hidden" id="receipt-error"></div>
+          <div class="form-group">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <label for="receipt-product">Товар</label>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-toggle-new-product">+ Новый товар</button>
+            </div>
+            <select id="receipt-product" name="product_id" required></select>
+          </div>
+
+          <div class="inline-sku-box hidden" id="new-product-box">
+            <div class="form-grid">
+              <div class="form-group" style="margin-bottom:0">
+                <label for="new-product-sku">Внутренний SKU</label>
+                <input type="text" id="new-product-sku" placeholder="SKU-C">
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label for="new-product-name">Название товара</label>
+                <input type="text" id="new-product-name" placeholder="Товар В">
+              </div>
+            </div>
+            <div style="margin-top:8px;display:flex;justify-content:flex-end;gap:6px">
+              <button type="button" class="btn btn-sm" id="btn-cancel-new-product">Отмена</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-create-product">Создать товар</button>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="receipt-date">Дата поступления</label>
+              <input type="date" id="receipt-date" name="receipt_date" required>
+              <span class="form-hint">Можно указать дату задним числом — FIFO пересчитается автоматически.</span>
+            </div>
+            <div class="form-group">
+              <label for="receipt-qty">Количество (шт.)</label>
+              <input type="number" id="receipt-qty" name="quantity" min="1" step="1" value="1" required>
+            </div>
+            <div class="form-group">
+              <label for="receipt-cost">Цена закупки за ед. (₽)</label>
+              <input type="text" id="receipt-cost" name="unit_cost" inputmode="decimal" placeholder="например, 750 или 750,50" required>
+            </div>
+            <div class="form-group">
+              <label for="receipt-note">Комментарий (необязательно)</label>
+              <input type="text" id="receipt-note" name="supplier_note" placeholder="Поставщик / партия">
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close-modal="modal-receipt">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-receipt">Сохранить поступление</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add Sale -->
+  <div class="modal-backdrop hidden" id="modal-sale" role="dialog" aria-modal="true" aria-labelledby="modal-sale-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-sale-title">Новая продажа</h3>
+        <button type="button" class="btn btn-sm btn-ghost" data-close-modal="modal-sale">✕</button>
+      </div>
+      <form id="form-sale">
+        <div class="modal-body">
+          <div class="form-error hidden" id="sale-error"></div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="sale-product">Товар</label>
+              <select id="sale-product" name="product_id" required></select>
+              <span class="form-hint" id="sale-stock-hint"></span>
+            </div>
+            <div class="form-group">
+              <label for="sale-marketplace">Маркетплейс</label>
+              <select id="sale-marketplace" name="marketplace_id" required></select>
+            </div>
+            <div class="form-group">
+              <label for="sale-date">Дата продажи</label>
+              <input type="date" id="sale-date" name="sale_date" required>
+              <span class="form-hint">Проверяется наличие остатка на дату продажи и для всех последующих продаж.</span>
+            </div>
+            <div class="form-group">
+              <label for="sale-qty">Количество (шт.)</label>
+              <input type="number" id="sale-qty" name="quantity" min="1" step="1" value="1" required>
+            </div>
+            <div class="form-group full">
+              <label for="sale-price">Цена продажи за ед. (₽)</label>
+              <input type="text" id="sale-price" name="unit_price" inputmode="decimal" placeholder="например, 1500" required>
+            </div>
+            <div class="form-group">
+              <label for="sale-commission">Комиссия (₽)</label>
+              <input type="text" id="sale-commission" name="commission" inputmode="decimal" value="0">
+            </div>
+            <div class="form-group">
+              <label for="sale-logistics">Логистика (₽)</label>
+              <input type="text" id="sale-logistics" name="logistics" inputmode="decimal" value="0">
+            </div>
+            <div class="form-group">
+              <label for="sale-ads">Реклама (₽)</label>
+              <input type="text" id="sale-ads" name="ads" inputmode="decimal" value="0">
+            </div>
+            <div class="form-group">
+              <label for="sale-comment">Комментарий</label>
+              <input type="text" id="sale-comment" name="comment" placeholder="Опционально">
+            </div>
+          </div>
+          <div class="preview-box" id="sale-preview">
+            Выручка: <strong>0 ₽</strong> · Расходы: <strong>0 ₽</strong> · FIFO-себестоимость рассчитается автоматически после сохранения.
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close-modal="modal-sale">Отмена</button>
+          <button type="submit" class="btn btn-success" id="btn-submit-sale">Зафиксировать продажу</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    window.__INITIAL_REPORT__ = {{ report_json | tojson }};
+  </script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
